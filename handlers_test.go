@@ -38,7 +38,7 @@ func (m *MockURLShortener) Lst(w http.ResponseWriter) {
 }
 
 func TestAboutHandler(t *testing.T) {
-	log.Printf("TestAboutHandler")
+
 	expected := "o nas! 1.0.4.32" // Config.Versione
 	req, err := http.NewRequest("GET", "/about", nil)
 	if err != nil {
@@ -62,7 +62,7 @@ func TestAboutHandler(t *testing.T) {
 }
 
 func TestShortenHandler(t *testing.T) {
-	log.Printf("TestShortenHandler")
+
 	expURl := "http://example.com/long/path"
 	expectedShortURL := "short_http://example.com/long/path"
 	jsonData := []byte(`{"url":"http://example.com/long/path"}`)
@@ -117,7 +117,6 @@ func TestShortenHandler(t *testing.T) {
 }
 
 func TestLstHandler(t *testing.T) {
-	log.Printf("TestLstHandler")
 	expectedBody := "short_http://example.com/1 -> http://example.com/1\n"
 
 	mockUrls := &MockURLShortener{
@@ -147,7 +146,6 @@ func TestLstHandler(t *testing.T) {
 }
 
 func TestExitHandler(t *testing.T) {
-	log.Printf("TestExitHandler")
 
 	expected := "Shutting down server..."
 	req, err := http.NewRequest("GET", "/exit", nil)
