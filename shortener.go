@@ -1,11 +1,9 @@
 package main
 
 import (
-	"crypto/rand"
 	"errors"
 	"fmt"
-	"log"
-	"net/http"
+	"math/rand"
 	"net/url"
 	"regexp"
 	"sync"
@@ -18,13 +16,14 @@ type URLShortener struct {
 	mu         sync.RWMutex
 }
 
-func NewURLShortenerEx() *URLShortener {
+func NewURLShortener() *URLShortener {
 	return &URLShortener{
 		mapExt2Int: make(map[string]string),
 		mapInt2Ext: make(map[string]string),
 	}
 }
 
+/*
 func (us *URLShortener) LogLst() (string, error) {
 	log.Printf("------ us mapInt2Ext list ----- ")
 	var i int = 0
@@ -46,32 +45,37 @@ func (us *URLShortener) Lst(w http.ResponseWriter) (string, error) {
 		}
 	}
 	return "", nil
-}
+}*/
 
 // Shorten создает внутренний идентификатор для URL, сохраняет в map
 func (us *URLShortener) Shorten(originalURL string) (string, error) {
 	if !isValidURL(originalURL) {
-		return "", fmt.Errorf("Shorten: invalid URL format: %s", originalURL)
+		return "", fmt.Errorf("Invalid URL")
 	}
 
 	us.mu.RLock()
+	defer us.mu.RUnlock()
+
 	if existing, ok := us.mapExt2Int[originalURL]; ok {
-		us.mu.RUnlock()
 		return existing, nil
 	}
-	us.mu.RUnlock()
-
 	shortID, err := generateShortID()
 	if err != nil {
 		return "", err
 	}
-
-	us.mu.Lock()
-	us.mapExt2Int[originalURL] = shortID
-	us.mapInt2Ext[shortID] = originalURL
-	us.mu.Unlock()
-
-	return shortID, nil
+	for {
+		if _, exists := us.mapInt2Ext[shortID]; exists {
+			shortID, err = generateShortID()
+			if err != nil {
+				return "", err
+			}
+		} else {
+			us.mapExt2Int[originalURL] = shortID
+			us.mapInt2Ext[shortID] = originalURL
+			return shortID, nil
+		}
+	}
+	//	return "", fmt.Errorf("Shorten: unexpected error in generating short ID")
 }
 
 // GetOriginal возвращает оригинальный URL по короткому ID
@@ -84,18 +88,21 @@ func (us *URLShortener) GetOriginal(shortID string) (string, error) {
 		return url, nil
 	}
 
-	return "", errors.New("not found")
+	return "", errors.New("Origin URL not found")
 }
 
-// generateShortID генерирует случайный короткий идентификатор
+const shortIDLength = 8
+const charset = "abcdefghijklmnopqrstuvwxyz0123456789"
+const len_charset = len(charset)
+
+// generateShortID генерирует случайный короткий буквернно-цифровой идентификатор длиной 8 символов.
 func generateShortID() (string, error) {
-	bytes := make([]byte, 16) // 9 байт -> 12 символов base64
-	if _, err := rand.Read(bytes); err != nil {
-		return "", err
+	shortID := make([]byte, shortIDLength)
+	for i := range shortID {
+		shortID[i] = charset[rand.Intn(len_charset)]
 	}
-	//uuidStr := base64.RawURLEncoding.EncodeToString(bytes)
-	uuidStr := fmt.Sprintf("%x", bytes)
-	return uuidStr, nil
+
+	return string(shortID), nil
 }
 
 // isValidURL проверяет корректность URL
@@ -106,4 +113,10 @@ func isValidURL(str string) bool {
 		return false
 	}
 	return re.MatchString(u.String())
+}
+
+var urlRegex = regexp.MustCompile(`^[a-zA-Z0-9+.-]+:.*$`)
+
+func IsValidURL(rawURL string) bool {
+	return urlRegex.MatchString(rawURL)
 }

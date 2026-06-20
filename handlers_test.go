@@ -1,171 +1,186 @@
 package main
 
 import (
-	"bytes"
-	"encoding/json"
-	"fmt"
-	"log"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
-type MockURLShortener struct {
-	mapExt2Int map[string]string // map[originalURL]shortID
-	mapInt2Ext map[string]string // map[shortID]originalURL
-
-}
-
-func (m *MockURLShortener) Shorten(url string) (string, error) {
-	shortID := "short_" + url // Простой способ создания короткого ID
-	m.mapInt2Ext[shortID] = url
-	m.mapExt2Int[url] = shortID
-	return shortID, nil
-}
-
-func (m *MockURLShortener) GetOriginal(shortID string) (string, error) {
-	if url, exists := m.mapInt2Ext[shortID]; exists {
-		return url, nil
-	}
-	log.Printf("origin for shortID: %s not found", shortID)
-	return "", http.ErrMissingFile
-}
-
-func (m *MockURLShortener) Lst(w http.ResponseWriter) {
-	for shortID, original := range m.mapInt2Ext {
-		w.Write([]byte(shortID + " -> " + original + "\n"))
-	}
-}
-
-func TestAboutHandler(t *testing.T) {
-
-	expected := "o nas! 1.0.4.32" // Config.Versione
-	req, err := http.NewRequest("GET", "/about", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	rr := httptest.NewRecorder()
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, "o nas! %s", "1.0.4.32") // Config.Versione
-	})
-
-	handler.ServeHTTP(rr, req)
-
-	if status := rr.Code; status != http.StatusOK {
-		t.Errorf("handler returned wrong ( <> OK) status code: got %v want %v", status, http.StatusOK)
-	}
-
-	if rr.Body.String() != expected {
-		t.Errorf("handler returned unexpected body: got %v want %v", rr.Body.String(), expected)
-	}
-}
-
 func TestShortenHandler(t *testing.T) {
-
-	expURl := "http://example.com/long/path"
-	expectedShortURL := "short_http://example.com/long/path"
-	jsonData := []byte(`{"url":"http://example.com/long/path"}`)
-
-	mockUrls := &MockURLShortener{
-		mapInt2Ext: make(map[string]string),
-		mapExt2Int: make(map[string]string),
-	}
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		var req struct {
-			URL string `json:"url"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			http.Error(w, "Invalid JSON format", http.StatusBadRequest)
-			return
-		}
-		shortID, err := mockUrls.Shorten(req.URL)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		resp := map[string]string{"short_url": shortID, "original_url": req.URL}
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		json.NewEncoder(w).Encode(resp)
-	})
-
-	req, err := http.NewRequest("POST", "/shorten", bytes.NewBuffer(jsonData))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	rr := httptest.NewRecorder()
-	handler.ServeHTTP(rr, req)
-
-	if status := rr.Code; status != http.StatusOK {
-		t.Errorf("handler returned wrong status code: got %v want %v", status, http.StatusOK)
-	}
-
-	var resp map[string]string
-	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
-		t.Fatal(err)
+	testsShortenPOST := []struct {
+		name       string // Название теста
+		method     string // HTTP метод
+		body       string // RAW JSON тело запроса
+		wantStatus int    // Ожидаемый HTTP статус
+		wantErr    bool
+	}{
+		{
+			name:       "пустой GET",
+			method:     http.MethodGet,
+			body:       "",
+			wantStatus: http.StatusMethodNotAllowed,
+		},
+		{
+			name:       "пустой JSON",
+			method:     http.MethodPost,
+			body:       `{"url": `,
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:       "кривой JSON",
+			method:     http.MethodPost,
+			body:       `{"ura": "htp://yahoo"}`,
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:       "пустой URL",
+			method:     http.MethodPost,
+			body:       `{"url": ""}`,
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:       "URL not correct",
+			method:     http.MethodPost,
+			body:       `{"url": "htp://1313"}`,
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:       "Ok",
+			method:     http.MethodPost,
+			body:       `{"url": "https://example.com"}`,
+			wantStatus: http.StatusOK,
+		},
 	}
 
-	if resp["short_url"] != expectedShortURL || resp["original_url"] != expURl {
-		t.Errorf("handler returned unexpected body: got %v want %v", resp, map[string]string{"short_url": expectedShortURL, "original_url": expURl})
-	}
-}
+	UrlsMap := NewURLShortener()
+	handler := shortenHandler(UrlsMap)
 
-func TestLstHandler(t *testing.T) {
-	expectedBody := "short_http://example.com/1 -> http://example.com/1\n"
+	for _, tt := range testsShortenPOST {
+		t.Run(tt.name, func(t *testing.T) {
 
-	mockUrls := &MockURLShortener{
-		mapInt2Ext: map[string]string{"short_http://example.com/1": "http://example.com/1"},
-		mapExt2Int: map[string]string{"http://example.com/1": "short_http://example.com/1"},
-	}
+			req := httptest.NewRequest(tt.method, "/shorten", strings.NewReader(tt.body))
+			req.Header.Set("Content-Type", "application/json")
+			req.ContentLength = int64(len(tt.body))
 
-	req, err := http.NewRequest("GET", "/lst", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+			rr := httptest.NewRecorder()
+			handler.ServeHTTP(rr, req)
 
-	rr := httptest.NewRecorder()
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mockUrls.Lst(w)
-	})
-
-	handler.ServeHTTP(rr, req)
-
-	if status := rr.Code; status != http.StatusOK {
-		t.Errorf("handler returned wrong status code: got %v want %v", status, http.StatusOK)
-	}
-
-	if rr.Body.String() != expectedBody {
-		t.Errorf("handler returned unexpected body: got %v want %v", rr.Body.String(), expectedBody)
+			if status := rr.Code; status != tt.wantStatus {
+				t.Errorf("Status: (%s) recieved: %d, expected: %d (Body: %s)", tt.name, status, tt.wantStatus, rr.Body.String())
+			}
+		})
 	}
 }
 
-func TestExitHandler(t *testing.T) {
+func TestRedirectHandler(t *testing.T) {
+	tests := []struct {
+		name           string
+		method         string
+		path           string
+		wantStatus     int
+		originURL      string // Оригинальный URL
+		wantBodyPrefix string // Ожидаемый текст ошибки
+	}{
+		{
+			name:   "неверный метод - POST",
+			method: http.MethodPost,
+			path:   "/u",
 
-	expected := "Shutting down server..."
-	req, err := http.NewRequest("GET", "/exit", nil)
-	if err != nil {
-		t.Fatal(err)
+			wantStatus:     http.StatusMethodNotAllowed,
+			wantBodyPrefix: "Method is not Get!\n",
+		},
+		{
+			name:   "пустой url",
+			method: http.MethodGet,
+			path:   "/",
+
+			wantStatus:     http.StatusNotFound,
+			wantBodyPrefix: "404 page not found",
+		},
+		{
+			name:   "/shorten",
+			method: http.MethodGet,
+			path:   "/shorten",
+
+			wantStatus:     http.StatusNotFound,
+			wantBodyPrefix: "404 page not found",
+			originURL:      "",
+		},
+		{
+			name:   "incorrect shortID (too short)",
+			method: http.MethodGet,
+			path:   "/888",
+
+			wantStatus:     http.StatusBadRequest,
+			wantBodyPrefix: "short_url is not 6...8 symbols",
+			originURL:      "",
+		},
+		{
+			name:   "incorrect shortID (too long)",
+			method: http.MethodGet,
+			path:   "/888999111222",
+
+			wantStatus:     http.StatusBadRequest,
+			wantBodyPrefix: "short_url is not 6...8 symbols",
+			originURL:      "",
+		},
+		{
+			name:   "wrong shortID",
+			method: http.MethodGet,
+			path:   "/aaaa1111",
+
+			wantStatus:     http.StatusNotFound,
+			wantBodyPrefix: "Original by short_url not found",
+			originURL:      "",
+		},
+		{
+			name:       "Ok",
+			method:     http.MethodGet,
+			path:       "", // Заполним в цикле
+			wantStatus: http.StatusFound,
+			originURL:  "https://example.com",
+		},
 	}
 
-	rr := httptest.NewRecorder()
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		log.Println("Server is shutting down...")
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte("Shutting down server..."))
-	})
+	UrlsMap := NewURLShortener()
+	handler := redirectHandler(UrlsMap)
 
-	handler.ServeHTTP(rr, req)
-	if status := rr.Code; status != http.StatusOK {
-		t.Errorf("handler returned wrong status code: got %v want %v", status, http.StatusOK)
-	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var testShortID string
 
-	if rr.Body.String() != expected {
-		t.Errorf("handler returned unexpected body: got %v want %v", rr.Body.String(), expected)
+			if tt.originURL != "" {
+				var err error = nil
+				testShortID, err = UrlsMap.Shorten(tt.originURL)
+				if err != nil {
+					t.Fatalf("Shorten.Error shortID creation: %v", err)
+				}
+				tt.path = "/" + testShortID
+			}
+
+			req := httptest.NewRequest(tt.method, tt.path, nil)
+			rr := httptest.NewRecorder()
+			handler.ServeHTTP(rr, req)
+
+			if status := rr.Code; status != tt.wantStatus {
+				t.Errorf("expected status %d, recieved %d\n  Body:\n%s",
+					tt.wantStatus, status, rr.Body.String())
+			}
+
+			if tt.wantStatus == http.StatusFound {
+				location := rr.Header().Get("Location")
+				if location != tt.originURL {
+					t.Errorf("Origin URL %q <> %q", tt.originURL, location)
+				}
+			}
+
+			if tt.wantBodyPrefix != "" {
+				body := rr.Body.String()
+				if !strings.Contains(body, tt.wantBodyPrefix) {
+					t.Errorf("expected body %q, recieved:\n %q", tt.wantBodyPrefix, body)
+				}
+			}
+		})
 	}
 }
